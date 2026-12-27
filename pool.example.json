@@ -1,0 +1,63 @@
+{
+  "listen": "127.0.0.1:8765",
+  "fleet": { "id": "w10", "maxSessions": 10 },
+  "baseline": {
+    "stock": "2646MB",
+    "slimOn": "688MB",
+    "slimAuto": "491MB",
+    "comparisonStock": "2646MB"
+  },
+  "tools": { "xcrun": "xcrun" },
+  "slots": [
+    {
+      "id": "phone-17",
+      "slug": "17",
+      "deviceType": "iPhone 17",
+      "deviceName": "iPhone 17",
+      "runtime": "iOS",
+      "runtimeName": "iOS 27.3",
+      "count": 1,
+      "profile": { "name": "agent-widgets", "mode": "on", "except": ["widgets"] }
+    },
+    {
+      "id": "phone-17-pro",
+      "slug": "17pro",
+      "deviceType": "iPhone 17 Pro",
+      "deviceName": "iPhone 17 Pro",
+      "runtime": "iOS",
+      "runtimeName": "iOS 27.3",
+      "count": 1,
+      "profile": { "name": "agent-auto", "mode": "auto" }
+    },
+    {
+      "id": "phone-17-promax",
+      "slug": "17promax",
+      "deviceType": "iPhone 17 Pro Max",
+      "deviceName": "iPhone 17 Pro Max",
+      "runtime": "iOS",
+      "runtimeName": "iOS 27.3",
+      "count": 1,
+      "profile": { "name": "agent-auto", "mode": "auto" }
+    },
+    {
+      "id": "phone-air",
+      "slug": "air",
+      "deviceType": "iPhone Air",
+      "deviceName": "iPhone Air",
+      "runtime": "iOS",
+      "runtimeName": "iOS 27.3",
+      "count": 1,
+      "profile": { "name": "ci", "mode": "on" }
+    },
+    {
+      "id": "ipad-pro",
+      "slug": "ipad",
+      "deviceType": "iPad Pro 13-inch (M5)",
+      "deviceName": "iPad Pro 13-inch (M5)",
+      "runtime": "iOS",
+      "runtimeName": "iOS 27.3",
+      "count": 1,
+      "profile": { "name": "agent-auto", "mode": "auto" }
+    }
+  ]
+}

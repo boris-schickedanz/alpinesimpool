@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+bin/
+pool.json
+DerivedData/
+.DS_Store
+*.xcuserstate
+.idea/
