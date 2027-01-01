@@ -970,7 +970,7 @@ final class MCPTests: XCTestCase {
         // The app shows all of it, with the part for its reader first.
         XCTAssertEqual(AgentGuide.chapters.first?.title, "For you")
         XCTAssertEqual(AgentGuide.chapters.count, AgentGuide.topics.count + 1)
-        XCTAssertTrue(AgentGuide.chapters[1].text.contains("Borrow one, use it, give it back."))
+        XCTAssertTrue(AgentGuide.chapters[1].text.contains("Check out a leased simulator"))
         XCTAssertFalse(AgentGuide.chapters[1].text.contains("## "))
         XCTAssertTrue(AgentGuide.text(topic: "leases").hasPrefix("## Leases\n"))
         XCTAssertFalse(AgentGuide.text(topic: "leases").contains("## Clean state"))
@@ -992,7 +992,7 @@ final class MCPTests: XCTestCase {
         let (pool, _, config) = makePool(maxSessions: 2)
         let on = try ask(PoolService(pool: pool, config: config), "{}")
         XCTAssertTrue(on.contains("phone-17 (iPhone 17, newest iOS)"), on)
-        XCTAssertTrue(on.contains("Leases do not end by themselves"), on)
+        XCTAssertTrue(on.contains("Leases do not expire automatically"), on)
         XCTAssertTrue(on.hasSuffix(AgentGuide.text()))
         let off = try ask(DaemonClient(base: URL(string: "http://127.0.0.1:1")!), #"{"topic":"Problems"}"#)
         XCTAssertTrue(off.hasPrefix("The pool does not answer"), off)

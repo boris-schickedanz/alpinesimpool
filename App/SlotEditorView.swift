@@ -140,23 +140,23 @@ struct SlotEditorView: View {
     private var slimmingNote: String {
         let kept = slot.profile.keep.isEmpty ? "" : " Also kept: \(slot.profile.keep.joined(separator: ", "))."
         switch slot.profile.mode {
-        case "off": return "Nothing is disabled: a stock simulator."
-        case "auto": return "Disables everything not kept here. Widgets always stay." + kept
-        default: return "Disables everything not kept here." + kept
+        case "off": return "Stock simulator; all iOS system daemons stay enabled."
+        case "auto": return "Disables all cataloged daemons except enabled categories below. Widgets stay enabled." + kept
+        default: return "Disables all cataloged daemons except enabled categories below." + kept
         }
     }
 
     private var message: String {
-        if isSaving { return "Idle simulators may restart now. You can close this; it goes on." }
+        if isSaving { return "Applying changes (idle simulators may reboot). Safe to close." }
         return problem ?? (saveError.isEmpty ? effect : saveError)
     }
 
     private var effect: String {
-        if original.isNew { return "It starts when you press Start." }
+        if original.isNew { return "Saved to configuration. Click Start to boot." }
         if slot.deviceType != original.slot.deviceType || slot.runtime != original.slot.runtime {
-            return "Its simulators are shut down, one in use when it is released. Press Start for the new ones."
+            return "Idle simulators shut down now; active leases shut down on release. Click Start to boot replacements."
         }
-        return "Idle simulators follow at once and may restart. One in use changes when it is released."
+        return "Applies immediately to idle simulators (reboots on profile change) and to active leases on release."
     }
 
     private var problem: String? {

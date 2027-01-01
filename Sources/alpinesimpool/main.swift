@@ -7,57 +7,55 @@ import Darwin
 #endif
 
 let usageText = """
-alpinesimpool \(AlpineSimPool.version) — warm pool of slimmed iOS simulators
+alpinesimpool \(AlpineSimPool.version) - warm pool of slimmed iOS simulators
 
   alpinesimpool start
-  alpinesimpool pool checkout --owner me
+  alpinesimpool pool checkout --owner my-task
   alpinesimpool connect claude
 
-Start here
-  doctor                        check that this Mac can run simulators
-  start [name]                  run a pool in the background, also after login. Others
-                                that run go on: all share one port
-                                (--new makes one, --config takes one from a file)
-  stop [name]                   shut its simulators down and switch it off (--all)
-  pools                         list the pools and their addresses
-  ui                            watch the pools in this terminal, and start, shut down,
-                                release and reset simulators with single keys (--pool)
-  connect claude|cursor         let a coding agent use the pool
-  disconnect claude|cursor      undo that
+Setup & background pools
+  doctor                        verify Xcode, license agreement, and iOS simulator runtimes
+  start [name]                  start a background launchd pool (resumes at login; shares
+                                one port with other running pools; --new, --config)
+  stop [name]                   shut down simulators in the pool and turn it off (--all)
+  pools                         list registered pools, states, and loopback URLs
+  ui                            open the interactive terminal dashboard (--pool, --mock)
+  connect claude|cursor         register the MCP server with Claude Code or Cursor
+  disconnect claude|cursor      remove the MCP server registration
 
-Use the pool
-  pool up                       fill the warm fleet, or one slot (--slot)
-  guide                         how an agent uses the pool, for CLAUDE.md or AGENTS.md
-  pool checkout                 lease a simulator (--owner, --slot)
-  pool release                  return a lease (--session, --lease)
-  pool reset                    erase a simulator's apps and data (--session, --lease)
-  pool status                   print the fleet
-  pool services                 what really runs on a simulator (--session)
-  pool down                     delete all simulators, also those in use
-  pool shutdown                 shut all down and end their leases, or one slot's (--slot)
-  slim on                       re-apply a profile (--session, --lease, --except, --keep)
-  slim off                      clear slimming (--session, --lease)
-  slim list                     list embedded categories
-  slim profiles                 list embedded categories
-  prune                         delete simulators that are stopped and free
+Pool & simulator operations
+  pool up                       boot warm simulators up to configured counts (--slot)
+  guide                         print the agent operational guide (for CLAUDE.md / AGENTS.md)
+  pool checkout                 lease a ready simulator (--owner, --slot)
+  pool release                  release an active lease (--session, --lease)
+  pool reset                    erase apps and data via simctl erase (--session, --lease)
+  pool status                   print fleet status, slots, sessions, and memory usage
+  pool services                 query launchd_sim job states on a simulator (--session)
+  pool shutdown                 shut down all simulators and end leases (--slot)
+  pool down                     delete all cloned simulators and their data
+  slim on                       apply a slimming profile (--session, --lease, --except, --keep)
+  slim off                      disable slimming on a session (--session, --lease)
+  slim list                     list daemon slimming categories (alias: slim profiles)
+  prune                         delete stopped, unleased simulators
 
-Run it yourself
-  serve                         the pool in this terminal, until you stop it
-                                (--listen, --no-warm, --take-over)
-  mcp                           JSON-RPC 2.0 MCP server on stdio
-  version
+Foreground daemon & MCP
+  serve                         run a standalone pool in the foreground
+                                (--config, --listen, --no-warm, --take-over)
+  mcp                           run the JSON-RPC 2.0 MCP server on stdio
+  version                       print version
 
-With several pools, --pool <name> says which one a command or an agent uses.
-Without --config, commands use pool.json in this folder, or else the pool that
-start and the app use (~/Library/Application Support/alpinesimpool/config/pool.json).
-start, stop and connect always mean the latter. If the pool of that configuration runs,
-commands go to it; --daemon <url> names any other one.
+Target resolution:
+  --pool <name> targets a specific registered pool. Without --pool or --config,
+  commands check ./pool.json in the current directory before falling back to the
+  default background pool (~/Library/Application Support/alpinesimpool/config/pool.json).
+  start, stop, and connect always operate on background pools unless --config is passed.
+  --daemon <url> (or ALPINESIMPOOL_URL) targets any running daemon directly.
 
---mock uses the in-memory backend. Without it, commands call xcrun simctl and
-xcrun devicectl. Slimming writes disabled.plist itself; no simslim binary is required.
-The fleet is remembered between runs, so simulators stay booted when a command or
-serve exits; pool down deletes them. One process manages a fleet at a time.
-The server binds to loopback only and answers only the user who started it. Xcode 27 uses Device Hub; this tool never opens Simulator.app.
+Notes:
+  --mock runs against an in-memory backend without calling xcrun. Real pools write
+  launchd_sim's disabled.plist directly (no external simslim binary), bind strictly
+  to loopback with per-user lockfile authentication, and use Xcode 27 Device Hub
+  without opening Simulator.app.
 
 """
 

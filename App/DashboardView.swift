@@ -48,7 +48,7 @@ struct DashboardView: View {
                 .disabled(newPoolName.trimmingCharacters(in: .whitespaces).isEmpty)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It starts with one iPhone, beside the pools that run. The name may contain letters, digits, - and _.")
+            Text("Creates a new pool with one iPhone alongside any running pools. Use letters, digits, hyphens, or underscores.")
         }
         .confirmationDialog(
             confirmation?.title ?? "",
@@ -119,7 +119,7 @@ struct DashboardView: View {
         let count = model.stoppedSessions.count
         confirmation = Confirmation(
             title: "Delete \(count) stopped simulator\(count == 1 ? "" : "s")?",
-            message: "This frees their disk space. The apps and data on them are lost. Start makes new ones.",
+            message: "Frees disk space by deleting stopped simulators and their app data. Starting a slot again clones a fresh device.",
             button: "Delete"
         ) { model.deleteStopped() }
     }
@@ -127,16 +127,16 @@ struct DashboardView: View {
     private func requestRelease(_ session: Session) {
         confirmation = Confirmation(
             title: "Release \(session.deviceType)?",
-            message: "\(session.owner) loses it, and the next agent can have it. Its apps stay installed.",
+            message: "Ends \(session.owner)'s lease so another agent can check out this simulator. Installed apps remain on the device.",
             button: "Release"
         ) { model.release(session) }
     }
 
     private func requestReset(_ session: Session) {
-        let holder = session.owner.isEmpty ? "" : " \(session.owner) is using it and keeps it."
+        let holder = session.owner.isEmpty ? "" : " \(session.owner) retains the active lease."
         confirmation = Confirmation(
             title: "Reset \(session.deviceType)?",
-            message: "All apps, data and settings on it are deleted, as on a new one." + holder,
+            message: "Erases all apps, data, and settings on this simulator." + holder,
             button: "Reset"
         ) { model.reset(session) }
     }
@@ -163,7 +163,7 @@ struct DashboardView: View {
             }
             StatusCode(word: link.word, tone: link.tone)
             Button("Help") { openWindow(id: HelpView.window) }.buttonStyle(AlpineButtonStyle(compact: true))
-                .help("How to use the pool, for you and for agents")
+                .help("Usage guide and agent reference")
         }
         .font(Alpine.mono(11))
         .lineLimit(1)
@@ -217,13 +217,13 @@ struct DashboardView: View {
             HStack(spacing: 8) {
                 if model.canStop {
                     Button("Stop Pool") { requestStop() }.buttonStyle(AlpineButtonStyle())
-                        .help("Shut its simulators down and switch the pool off")
+                        .help("Shut down simulators in this pool and stop it")
                 }
                 Button("Setup") { openSetup() }.buttonStyle(AlpineButtonStyle())
-                    .help("Agents, limits and the checks of this Mac")
+                    .help("System checks, pool limits, MCP setup, and CLI install")
                 if needsAgent {
                     Button("Connect Agent") { openSetup(atAgents: true) }.buttonStyle(AlpineButtonStyle(isPrimary: true))
-                        .help("Let Claude Code or Cursor use this pool")
+                        .help("Register this pool with Claude Code or Cursor")
                 }
             }
             .disabled(!work.isEmpty)
@@ -309,7 +309,7 @@ struct DashboardView: View {
             panelHeader("Pools") {
                 Button(model.setup.own == nil ? "Add My Own" : "New") { addPool() }
                     .buttonStyle(AlpineButtonStyle(compact: true)).disabled(!work.isEmpty)
-                    .help("Make another pool, beside those that run")
+                    .help("Create an additional pool")
             }
             ScrollView {
                 VStack(spacing: 0) { ForEach(model.setup.known) { poolRow($0) } }
@@ -544,7 +544,7 @@ struct DashboardView: View {
     private var unreachable: some View {
         message {
             Text("Pool not reachable").font(Alpine.font(.semibold, 28)).tracking(-0.7)
-            Text("Nothing answers at \(model.address?.absoluteString ?? ""). This window connects by itself.")
+            Text("No daemon responding at \(model.address?.absoluteString ?? ""). Reconnecting automatically.")
                 .foregroundStyle(Alpine.secondary)
         }
     }

@@ -64,7 +64,7 @@ struct SetupView: View {
             CompanyLogo(size: 72)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Set up your pool").font(Alpine.font(.semibold, 28)).tracking(-0.7).accessibilityAddTraits(.isHeader)
-                Text("AlpineSimPool keeps slim iOS simulators running, so your coding agents never wait for one.")
+                Text("AlpineSimPool keeps slimmed iOS simulators booted in the background so coding agents and test runs can check them out immediately.")
                     .font(Alpine.font(.regular, 15)).foregroundStyle(Alpine.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -99,7 +99,7 @@ struct SetupView: View {
     @ViewBuilder
     private var thisMac: some View {
         if setup.mustMove {
-            FormRow("Place of the app", detail: "Move AlpineSimPool into your Applications folder and open it again.") {
+            FormRow("App location", detail: "Move AlpineSimPool to your Applications folder and reopen it.") {
                 StatusCode(word: "MOVE IT", tone: Alpine.limit)
             }
         }
@@ -141,16 +141,16 @@ struct SetupView: View {
                 }
             }
             if model.isCurrent {
-                FormRow("Simulators at once", detail: "Each one uses about 0.7 GB of memory.") {
+                FormRow("Max concurrent simulators", detail: "Each slimmed simulator uses roughly 0.7 GB of RAM.") {
                     Text("\(model.capacity)").font(Alpine.mono(13, .semibold))
-                    Stepper("Simulators at once", value: capacity, in: 1 ... 64).labelsHidden()
+                    Stepper("Max concurrent simulators", value: capacity, in: 1 ... 64).labelsHidden()
                 }
-                FormRow("Free a forgotten simulator", detail: "When its agent has sent no command for this long.") {
-                    AlpineMenu(title: "Free a forgotten simulator", options: leaseOptions, selection: lease).frame(width: 150)
+                FormRow("Idle lease timeout", detail: "Reclaim a simulator automatically if its agent stops sending pool commands.") {
+                    AlpineMenu(title: "Idle lease timeout", options: leaseOptions, selection: lease).frame(width: 150)
                 }
             }
         } else {
-            FormRow(setup.known.count > 1 ? "Pool \(model.shownPool ?? "")" : "Pool", detail: (setup.own == nil ? "Starts with one iPhone. It runs" : "Runs") + " in the background and comes back when you log in.") {
+            FormRow(setup.known.count > 1 ? "Pool \(model.shownPool ?? "")" : "Pool", detail: (setup.own == nil ? "Creates a default pool with one iPhone. Runs" : "Runs") + " in the background via launchd and resumes at login.") {
                 Button(setup.working.isEmpty ? "Start Pool" : setup.working + "…") { model.startPool() }
                     .buttonStyle(AlpineButtonStyle(isPrimary: true))
                     .disabled(!setup.isReady || !setup.working.isEmpty)
@@ -165,10 +165,10 @@ struct SetupView: View {
     }
 
     private var poolDetail: String {
-        if model.isOutdated { return "It still runs version \(model.fleet?.version ?? ""). Restart it to use this one; simulators and leases stay." }
-        if model.isOurs { return "Runs in the background and comes back when you log in." }
-        if !isLocal { return model.address?.absoluteString ?? "A demonstration without real simulators." }
-        return model.canStop ? "Started in a terminal or by a project, outside the background process that your pools share." : "Started outside this app. Stop it where it was started."
+        if model.isOutdated { return "Daemon is running v\(model.fleet?.version ?? ""). Restart to upgrade without dropping booted simulators or active leases." }
+        if model.isOurs { return "Runs in the background via launchd and resumes at login." }
+        if !isLocal { return model.address?.absoluteString ?? "In-memory mock preview without real simulators." }
+        return model.canStop ? "Running as a standalone process outside the shared background daemon." : "Started externally. Stop it where it was launched."
     }
 
     private var capacity: Binding<Int> {
@@ -194,23 +194,23 @@ struct SetupView: View {
             ForEach(AgentClient.allCases) { client in
                 FormRow(client.name, detail: detail(of: client)) { control(of: client, address) }
             }
-            FormRow("Another agent", detail: "Paste this into its MCP settings.") {
+            FormRow("Other MCP clients", detail: "Paste into your client's MCP configuration.") {
                 CopyButton(title: "Copy Setting", text: setup.snippet(pool: address))
             }
-            FormRow("Instructions for agents", detail: "For agents that use the terminal: paste them into CLAUDE.md or AGENTS.md.") {
+            FormRow("Agent guide", detail: "For CLI-driven agents: paste into CLAUDE.md or AGENTS.md.") {
                 CopyButton(title: "Copy Instructions", text: AgentGuide.text())
             }
         } else {
-            FormRow("Claude Code, Cursor and others", detail: "You can connect them once the pool runs.") {}
+            FormRow("Claude Code, Cursor, and other MCP clients", detail: "Start the pool first to configure agent connections.") {}
         }
     }
 
     private func detail(of client: AgentClient) -> String {
         switch setup.agents[client] {
-        case .connected: return "Connected in every project. Restart it if it was open."
-        case .other(let command): return "Uses something else now: \(command)"
+        case .connected: return "Registered globally. Restart \(client.name) if it is already running."
+        case .other(let command): return "Currently points to: \(command)"
         case .notConnected: return "Not connected."
-        default: return "Not found on this Mac."
+        default: return "Not detected on this Mac."
         }
     }
 
@@ -238,11 +238,11 @@ struct SetupView: View {
     private var terminal: some View {
         switch setup.command {
         case .installed(let path):
-            FormRow("alpinesimpool", detail: "\(path). If your terminal does not find it, add that folder to your PATH.") { StatusCode(word: "INSTALLED", tone: Alpine.good) }
+            FormRow("alpinesimpool", detail: "\(path). Ensure that directory is on your shell PATH.") { StatusCode(word: "INSTALLED", tone: Alpine.good) }
         case .other(let path):
-            FormRow("alpinesimpool", detail: "Another copy is at \(path). It is left alone.") { StatusCode(word: "INSTALLED", tone: Alpine.good) }
+            FormRow("alpinesimpool", detail: "Existing binary at \(path) (left untouched).") { StatusCode(word: "INSTALLED", tone: Alpine.good) }
         case .missing:
-            FormRow("alpinesimpool", detail: "Optional: the same pool from the command line.") {
+            FormRow("alpinesimpool", detail: "Install a symlink in ~/.local/bin for CLI and script access.") {
                 Button("Install") { Task { await setup.installCommand(pool: model.address ?? URL(string: "http://127.0.0.1:8765")!) } }
                     .buttonStyle(AlpineButtonStyle()).disabled(setup.mustMove || !setup.working.isEmpty)
             }

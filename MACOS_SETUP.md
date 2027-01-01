@@ -1,81 +1,92 @@
-# macOS setup
+# macOS & Development Setup
 
-Target: macOS 27 / Xcode 27 / Device Hub / iOS 18.5 or newer. The package deployment target is `.macOS(.v26)`. If an older SwiftPM has no `.v26`, change that one case in `Package.swift` to `.v15`. Linux CI never compiles the SwiftUI target.
+## Requirements
 
-## Toolchain
+- **OS & Xcode:** Tested against macOS 27 / Xcode 27 (Device Hub), with package deployment set to `.macOS(.v26)` in `Package.swift`. (If building with an older SwiftPM that lacks `.v26`, change `.macOS(.v26)` to `.macOS(.v15)`.)
+- **Simulator runtime:** iOS 18.5 or newer (`launchd_sim` `disabled.plist` overrides do not persist across reboots on older iOS runtimes).
+- **Dependencies:** None. Standard Swift toolchain bundled with Xcode is sufficient.
 
-1. Install Xcode 27 and open it once so the license and an iOS simulator runtime are downloaded.
-2. `xcode-select -p` should point at Xcode 27. `xcrun simctl list runtimes` should show it as available.
-3. `swift --version` comes with that Xcode. No Homebrew Swift and no extra packages are required.
+## Toolchain verification
 
-## Build
+1. Install Xcode and launch it once to accept the license agreement and install system components.
+2. Ensure `xcode-select -p` points to `Xcode.app/Contents/Developer` (not Command Line Tools) and `xcrun simctl list runtimes` lists at least one available iOS runtime.
+3. Run `alpinesimpool doctor` after building to verify Xcode selection, license status, and installed simulator runtimes.
+
+## Build from source
 
 ```bash
 git clone https://github.com/boris-schickedanz/alpinesimpool.git
 cd alpinesimpool
-swift test
 swift build
+swift test
 ```
 
-The CLI is `.build/debug/alpinesimpool`. The app is `.build/debug/AlpineSimPoolApp`.
+Debug binaries are placed at `.build/debug/alpinesimpool` (CLI/TUI/MCP/daemon) and `.build/debug/AlpineSimPoolApp` (SwiftUI dashboard).
 
-`alpinesimpool doctor` checks Xcode, its license and the runtime.
+To build a release bundle (`AlpineSimPool.app` with the embedded `alpinesimpool` helper binary, ad-hoc signed) into `~/Applications`:
 
-## Real simulators
+```bash
+scripts/install-app.sh
+```
 
-`alpinesimpool start` runs a pool in the background; see Get started in the README. With a configuration of your own, in this terminal:
+## Running with real simulators
+
+### Background LaunchAgent (recommended)
+
+`alpinesimpool start` installs and loads `~/Library/LaunchAgents/local.alpinesimpool.pool.plist`, which runs `alpinesimpool serve --all` and logs to `~/Library/Logs/alpinesimpool.log`. Active pools are tracked in `~/Library/Application Support/alpinesimpool/config/registry.json` and resume automatically on login.
+
+### Standalone foreground daemon
+
+To run a custom configuration file in the foreground without registering it in the background host:
 
 ```bash
 cp pool.example.json pool.json
-# optional: set tools.xcrun if xcrun is not on PATH
 alpinesimpool serve --config pool.json
 ```
 
-The background job of all pools is `~/Library/LaunchAgents/local.alpinesimpool.pool.plist`. It runs `alpinesimpool serve --all` and logs to `~/Library/Logs/alpinesimpool.log`.
+`pool.json` is gitignored. On startup, `serve` creates one unbooted base template per slot (`template-<fleet>-<slug>`), clones working simulators with `xcrun simctl clone`, writes `/private/var/tmp/com.apple.CoreSimulator.SimDevice.<UDID>/disabled.plist`, boots each clone, and verifies disabled labels with `launchctl print-disabled`.
 
-`pool.json` is gitignored. `serve` creates a template per slot, clones it with `xcrun simctl clone`, writes `disabled.plist` for the clone, boots it, and reads it back. The template is never booted: a simulator that has run holds absolute paths to itself, which a clone would inherit. The first warm-up takes minutes; `pool status` shows progress.
+Base templates are intentionally never booted: booting a simulator writes absolute container paths into its data volume, which `simctl clone` would copy into clones. Initial warm-up takes a couple of minutes; inspect progress with `alpinesimpool pool status` or `alpinesimpool ui`.
 
-Do not `open -a Simulator`. Xcode 27 presents simulators in Device Hub. Confirm a boot with `xcrun simctl list devices`.
+Do not run `open -a Simulator`. Xcode 27 manages simulator windows through Device Hub. Verify booted devices with `xcrun simctl list devices`.
 
-### devicectl
+## `devicectl` commands
 
-These are the argv strings the Xcode backend uses. If Xcode 27 renames a flag, `devicectl help` wins and the call returns the tool's stderr.
+Hardware and sensor actions not covered by `simctl` are executed via `xcrun devicectl`:
 
 ```text
-xcrun devicectl device orientation set --device UDID portrait --json-output -
-xcrun devicectl device info displays --device UDID --json-output -
-xcrun devicectl device simulate biometrics --device UDID --success --json-output -
-xcrun devicectl device process sendMemoryWarning --device UDID --pid PID --json-output -
+xcrun devicectl device orientation set --device <UDID> <orientation> --json-output -
+xcrun devicectl device info displays --device <UDID> --json-output -
+xcrun devicectl device simulate biometrics --device <UDID> --success|--failure --json-output -
+xcrun devicectl device process sendMemoryWarning --device <UDID> --pid <PID> --json-output -
 ```
 
-Orientation names: `portrait`, `portraitUpsideDown`, `landscapeLeft`, `landscapeRight`. Biometrics use `--success` or `--failure` on whichever sensor the device has, and must be enrolled on the simulator.
+- Valid orientations: `portrait`, `portraitUpsideDown`, `landscapeLeft`, `landscapeRight`.
+- Biometric simulation targets whichever sensor the device supports (Face ID or Touch ID) and requires biometric enrollment on the simulator first.
 
-### Widgets
+## WidgetKit notes
 
-`sim_install_widget` installs and launches the host app only when the profile is `auto`, `off`, `on --except widgets`, or keeps `com.apple.chronod`. Otherwise it returns the failure and does not call `simctl install`.
+`sim_install_widget` checks that the target session's slimming profile permits WidgetKit (`mode` is `auto` or `off`, `except` contains `widgets`, or `keep` contains `com.apple.chronod`) before calling `simctl install` and `simctl launch`. If widgets are stripped by the profile, it fails immediately without installing.
 
-Home Screen placement stays unverified. The result lists:
+CoreSimulator provides no supported public API to place a widget onto SpringBoard's Home Screen automatically, so `homeScreenPlacement` is reported as `unverified` along with diagnostic commands for `disabled.plist`, `system/com.apple.chronod`, and the device's `SpringBoard` container directory.
 
-- the plist path `/private/var/tmp/com.apple.CoreSimulator.SimDevice.<UDID>/disabled.plist`
-- `xcrun simctl spawn <UDID> launchctl print system/com.apple.chronod`
-- the SpringBoard directory `~/Library/Developer/CoreSimulator/Devices/<UDID>/data/Library/SpringBoard/`
-- a reminder that `simctl clone` drops the plist, so the pool re-applies it before boot
-
-### Dashboard against a real daemon
+## Running the dashboard during development
 
 ```bash
-.build/debug/AlpineSimPoolApp --daemon http://127.0.0.1:8765
+.build/debug/AlpineSimPoolApp                                  # attach to local pools
+.build/debug/AlpineSimPoolApp --daemon http://127.0.0.1:8765   # attach to one specific daemon
+.build/debug/AlpineSimPoolApp --preview                        # run with built-in mock fleet
 ```
 
-Category toggles call `slim` on that session, which restarts the simulator: launchd applies the overrides only at boot. The preview surface polls `simctl io screenshot` PNGs. `IOSurfacePreviewView` stays unattached unless a future `SimulatorFrameSource` is attached; this app does not link private CoreSimulator.
+Toggling a service category in the inspector updates `disabled.plist` and reboots that simulator so `launchd_sim` applies the change. Screen previews poll `simctl io screenshot` PNGs without linking private `CoreSimulator` frameworks.
 
-## Linux check
+## Linux CI
 
-The non-UI stack is what CI runs. A Swift 6.2 toolchain on Ubuntu 24.04 is enough:
+`AlpineSimPoolCore` and `alpinesimpool` compile in Swift 5 language mode on Linux (tested with Swift 6.2 on Ubuntu 24.04, using `FoundationNetworking` for `URLSession`; the SwiftUI app target is gated behind `#if os(macOS)`):
 
 ```bash
 swift test
 scripts/smoke.sh
 ```
 
-`smoke.sh` builds `alpinesimpool`, checks `slim profiles`, checks out a mock iPhone 17, starts `serve --mock` on port 0, curls health and checkout, and runs one MCP stdio round trip.
+`scripts/smoke.sh` builds the CLI, validates flag guards and untrusted `pool.json` protections, boots `serve --mock` on an ephemeral loopback port, exercises HTTP checkout/activity endpoints, and runs a full MCP stdio round trip.

@@ -143,7 +143,7 @@ public final class MCPServer {
             }
             // The guide helps most when the pool does not answer.
             if name == "pool_help" {
-                let now = (try? quick(api(for: named)).status(source: sourceMCP)).map(AgentGuide.now) ?? "The pool does not answer now. If the user wants it on, call pool_start. They can also press Start Pool in the AlpineSimPool app or run: alpinesimpool start"
+                let now = (try? quick(api(for: named)).status(source: sourceMCP)).map(AgentGuide.now) ?? "The pool does not answer right now. Ask the user before calling pool_start (or running `alpinesimpool start` / clicking Start Pool in AlpineSimPool)."
                 return ["content": [["type": "text", "text": now + "\n\n" + AgentGuide.text(topic: str(arguments, "topic"))]]]
             }
             let api = try api(for: named)
@@ -289,20 +289,20 @@ private func initialize(_ params: Any?) -> [String: Any] {
         "capabilities": ["tools": ["listChanged": false]],
         "serverInfo": ["name": "alpinesimpool", "version": AlpineSimPool.version],
         "instructions": """
-        alpinesimpool lends slim iOS simulators on this Mac to coding agents. Call pool_checkout with an owner name of your own; it returns a usable simulator. Use the sim_ tools or its UDID, and end with pool_release, passing the session and lease from the checkout. \
-        One owner holds one simulator. If pool_status has leaseMinutes, a lease without a pool command for that long ends by itself; checking out again with the same owner keeps it. \
-        This Mac can run several pools: pool_list shows them, and the other tools take one as pool. Without it they use the pool this server is connected to. \
-        pool_start switches a pool on, pool_stop off. pool_stop, pool_down, pool_shutdown and pool_prune also affect other agents: call all of these only when the user asks for that. Do not boot, shut down, erase or delete simulators with simctl, and do not open Simulator.app. \
-        For anything else about using, setting up or fixing the pool, also questions of the user, call pool_help.
+        alpinesimpool manages a local warm pool of daemon-slimmed iOS simulators. Call pool_checkout with a unique task-scoped owner string to lease a ready simulator; capture id (session), udid, and lease. Drive the device with sim_* tools or xcodebuild (-destination "platform=iOS Simulator,id=<udid>" -parallel-testing-enabled NO), and always call pool_release(session, lease) when done, including after errors. \
+        Each owner holds at most one lease per pool. If pool_status reports leaseMinutes, leases without pool API calls expire after that window; re-call pool_checkout with the same owner as a keepalive during long xcodebuild runs. \
+        Multiple pools may run on this host (pool_list); omit pool for the default connected pool, or pass the same pool name on checkout and every subsequent call for that session. \
+        Never run simctl create/clone/boot/shutdown/erase/delete or open Simulator.app. Never call pool_start, pool_stop, pool_down, pool_shutdown, or pool_prune unless explicitly instructed by the user, as fleet-wide actions disrupt concurrent agents. \
+        Call pool_help for full operational documentation, stripped-daemon diagnostics, and live pool state.
         """,
     ]
 }
 
-private var leaseInput: [String: Any] { str("The lease value from pool_checkout. It is refused once that lease has ended.") }
+private var leaseInput: [String: Any] { str("Lease token returned by pool_checkout. Rejected once the lease expires or is released.") }
 
 /// Every tool that works on one pool takes its name.
 func toolDefs() -> [[String: Any]] {
-    let pool = str("Optional: the pool to use, from pool_list. Without it, the pool this server is connected to. A session belongs to one pool: pass the same here as at its checkout.")
+    let pool = str("Optional pool name from pool_list. Defaults to the pool this MCP server is connected to. Must match the pool used at pool_checkout.")
     return allTools().map { definition in
         guard var schema = definition["inputSchema"] as? [String: Any], var properties = schema["properties"] as? [String: Any],
               properties["pool"] == nil, !["pool_list", "sim_list_profiles"].contains(definition["name"] as? String) else { return definition }
@@ -316,73 +316,73 @@ func toolDefs() -> [[String: Any]] {
 
 private func allTools() -> [[String: Any]] {
     [
-        tool("pool_help", "How to use, set up and fix the pool, and what this pool offers now: its slots, how many simulators are free, when leases end. Works while the pool is off. Call it when you are unsure, when a pool command fails, or when the user asks how something about the pool works.", [
-            "topic": ["type": "string", "enum": AgentGuide.topics, "description": "Optional: only this section."],
+        tool("pool_help", "Return live pool status (slots, free/busy counts, lease timeout) and operational documentation for using, troubleshooting, and configuring alpinesimpool. Works even when the pool is offline.", [
+            "topic": ["type": "string", "enum": AgentGuide.topics, "description": "Optional section heading to filter the guide."],
         ], []),
-        tool("pool_list", "Every pool of this Mac, on or off, with its name and address. A pool has simulators, slots and limits of its own. Works while all are off.", [:], []),
-        tool("pool_start", "Switch a pool on, also while others run: they share one process and one port, and are not disturbed. It comes back after a login until it is stopped. Returns once the pool answers; its simulators boot after that, and pool_checkout waits for them. Harmless when it is on already. Only when the user asks for it: a pool that is off was switched off on purpose.", [
-            "pool": str("The name of the pool, from pool_list. Without it, the pool this server is connected to."),
-            "create": ["type": "boolean", "description": "Make a new pool of this name, with one iPhone. Only when the user wants a new one."],
+        tool("pool_list", "List all pools registered on this Mac, their on/off states, and loopback URLs. Works when all pools are stopped.", [:], []),
+        tool("pool_start", "Start a background pool under launchd without disturbing other running pools. Returns once the HTTP daemon responds; warm simulators boot asynchronously and pool_checkout waits for readiness. Idempotent if already running. Call only when requested by the user.", [
+            "pool": str("Pool name from pool_list. Defaults to the pool this server is connected to."),
+            "create": ["type": "boolean", "description": "Create a new single-iPhone pool with this name. Use only when the user explicitly requests a new pool."],
         ], []),
-        tool("pool_stop", "Switch a pool off: its simulators shut down and every lease on them ends, also those of other agents. Apps and data are kept, and other pools go on. Only when the user asks for exactly this.", [
-            "pool": str("The name of the pool, from pool_list."),
+        tool("pool_stop", "Shut down all simulators in the named pool, terminate all active leases (including other agents' leases), and disable the pool while preserving installed app data. Other pools continue running. Call only when explicitly requested by the user.", [
+            "pool": str("Pool name from pool_list."),
         ], ["pool"]),
-        tool("pool_up", "Start every simulator that should be running. Harmless to repeat, and not needed before a checkout. Returns when they are usable, which can take minutes the first time. Xcode 27 shows them in Device Hub.", [:], []),
-        tool("pool_checkout", "Borrow a simulator. Returns when it is usable, with its session id, udid and lease. An owner that already has one gets the same lease again, which keeps it alive.", [
-            "owner": str("A name that is yours alone, such as the project and task."),
-            "slot": str("Optional: a slot id from pool_status. Without it you get the one you already hold, or one of the first slot."),
+        tool("pool_up", "Boot warm simulators up to each slot's configured count. Idempotent and unnecessary before pool_checkout. Blocks until booted devices are ready (cold creation can take minutes). Xcode 27 displays simulators in Device Hub.", [:], []),
+        tool("pool_checkout", "Lease a booted, ready simulator. Blocks until simctl bootstatus succeeds and returns session id, udid, and lease token. Calling again with an owner that already holds a lease returns the same lease and refreshes its idle timer.", [
+            "owner": str("Unique identifier for your agent instance or task (e.g., '<repo>-<task>')."),
+            "slot": str("Optional slot id from pool_status. Defaults to your existing lease if present, otherwise the pool's first slot."),
         ], ["owner"]),
-        tool("pool_release", "Give your simulator back. It stays booted and keeps its installed apps; it restarts only if its profile was changed during the lease.", [
-            "session": str("Session id or UDID."),
-            "lease": str("The lease value from pool_checkout. A retry after the lease has ended then cannot end somebody else's."),
+        tool("pool_release", "Release a simulator lease. The simulator stays booted with installed apps intact unless its slimming profile was modified during the lease (which triggers a reboot back to the slot default).", [
+            "session": str("Session id or simulator UDID."),
+            "lease": str("Lease token from pool_checkout. Prevents late retries from releasing a subsequent tenant's lease."),
         ], ["session", "lease"]),
-        tool("sim_reset", "Erase your leased simulator: apps, data and settings are gone, as on a new one. It keeps the lease. If it was running, it is booted again when this returns, which takes about as long as a first boot; if not, check out again to start it.", [
-            "session": str("Session id or UDID."),
-            "lease": str("The lease value from pool_checkout."),
+        tool("sim_reset", "Factory-reset your leased simulator via simctl erase, wiping all apps, data, and settings while retaining your lease. Re-applies disabled.plist and reboots if the device was running (cold-boot latency).", [
+            "session": str("Session id or simulator UDID."),
+            "lease": str("Lease token from pool_checkout."),
         ], ["session", "lease"]),
-        tool("pool_status", "The slots, limits and every simulator with its state, owner and largest processes. state is ready (free), busy (in use), creating, stopped or failed. leaseMinutes is there when unused leases end. Memory is measured when ramMeasured is true, otherwise estimated.", [:], []),
-        tool("pool_down", "Delete ALL simulators of the pool with their apps and data, also those other agents are using. Only when the user asks for exactly this.", [:], []),
-        tool("pool_shutdown", "Shut down ALL simulators of the pool and end every lease, also those of other agents. Their apps and data are kept. Only when the user asks for exactly this.", [:], []),
-        tool("pool_prune", "Delete the simulators that are stopped and free, with their apps and data, to get disk space back. Only when the user asks for it.", [:], []),
-        tool("sim_install_app", "xcrun simctl install <udid> <appPath> on a booted lease.", [
-            "session": str("Session id or UDID."),
+        tool("pool_status", "Inspect configured slots, capacity limits, optional leaseMinutes idle timeout, and per-session state (ready, busy, creating, stopped, failed), owner, RAM footprint (measured when ramMeasured is true), and top processes.", [:], []),
+        tool("pool_down", "DESTRUCTIVE: Delete ALL cloned simulators and their data across the entire pool, terminating active leases held by other agents. Call only when explicitly requested by the user.", [:], []),
+        tool("pool_shutdown", "Shut down ALL simulators in the pool and terminate every active lease (preserving disk state). Disrupts other agents. Call only when explicitly requested by the user.", [:], []),
+        tool("pool_prune", "Delete stopped, unleased simulators and their data to reclaim disk space. Call only when requested by the user.", [:], []),
+        tool("sim_install_app", "Install a simulator .app bundle (`xcrun simctl install <udid> <appPath>`) on your leased simulator.", [
+            "session": str("Session id or simulator UDID."),
             "lease": leaseInput,
-            "appPath": str("Path to the .app bundle."),
+            "appPath": str("Filesystem path to the .app bundle built for iphonesimulator."),
         ], ["session", "lease", "appPath"]),
-        tool("sim_launch_app", "xcrun simctl launch <udid> <bundleID> on a booted lease.", [
-            "session": str("Session id or UDID."),
+        tool("sim_launch_app", "Launch an installed app (`xcrun simctl launch <udid> <bundleID>`) on your leased simulator.", [
+            "session": str("Session id or simulator UDID."),
             "lease": leaseInput,
-            "bundleID": str("Bundle identifier."),
+            "bundleID": str("App bundle identifier."),
         ], ["session", "lease", "bundleID"]),
-        tool("sim_screenshot", "The current screen as a PNG.", ["session": str("Session id or UDID."), "lease": leaseInput], ["session", "lease"]),
-        tool("sim_open_url", "xcrun simctl openurl <udid> <url> on a booted lease.", [
-            "session": str("Session id or UDID."),
+        tool("sim_screenshot", "Capture the current simulator display as a PNG image.", ["session": str("Session id or simulator UDID."), "lease": leaseInput], ["session", "lease"]),
+        tool("sim_open_url", "Open a URL or deep link (`xcrun simctl openurl <udid> <url>`) on your leased simulator.", [
+            "session": str("Session id or simulator UDID."),
             "lease": leaseInput,
-            "url": str("Absolute URL, including the scheme."),
+            "url": str("Full URL including scheme."),
         ], ["session", "lease", "url"]),
-        tool("sim_list_profiles", "The categories of iOS services a slot can allow or switch off, with what stops working without them. Megabyte figures are not additive.", [:], []),
-        tool("sim_install_widget", "Install and launch a WidgetKit host app. Fails when the profile of the simulator switches widgets off (mode on without widgets in except or com.apple.chronod in keep). Home Screen placement stays unverified; the result lists disabled.plist, chronod, and SpringBoard checks.", [
-            "session": str("Session id or UDID."),
+        tool("sim_list_profiles", "List the daemon slimming categories, launchd labels, and subsystems affected when each category is disabled. Category memory estimates are not additive.", [:], []),
+        tool("sim_install_widget", "Install and launch a WidgetKit host app after verifying that the session's slimming profile keeps widgets enabled (mode auto/off, widgets in except, or com.apple.chronod in keep). Home Screen placement remains unverified; returns disabled.plist, chronod, and SpringBoard verification commands.", [
+            "session": str("Session id or simulator UDID."),
             "lease": leaseInput,
-            "appPath": str("Path to the host .app."),
-            "bundleID": str("Bundle id of the containing app."),
+            "appPath": str("Filesystem path to the host .app bundle."),
+            "bundleID": str("Bundle identifier of the host app."),
         ], ["session", "lease", "appPath", "bundleID"]),
-        tool("sim_set_orientation", "xcrun devicectl device orientation set --device <udid> <portrait|portraitUpsideDown|landscapeLeft|landscapeRight>.", [
-            "session": str("Session id or UDID."),
+        tool("sim_set_orientation", "Set device orientation via `xcrun devicectl device orientation set --device <udid> <orientation>`.", [
+            "session": str("Session id or simulator UDID."),
             "lease": leaseInput,
             "orientation": str("portrait, portraitUpsideDown, landscapeLeft, or landscapeRight."),
         ], ["session", "lease", "orientation"]),
-        tool("sim_display_info", "xcrun devicectl device info displays --device <udid> --json-output -.", ["session": str("Session id or UDID."), "lease": leaseInput], ["session", "lease"]),
-        tool("sim_biometrics", "xcrun devicectl device simulate biometrics --success|--failure, on whichever sensor the device has. Biometrics must be enrolled on the simulator.", [
-            "session": str("Session id or UDID."),
+        tool("sim_display_info", "Query display metrics via `xcrun devicectl device info displays --device <udid> --json-output -`.", ["session": str("Session id or simulator UDID."), "lease": leaseInput], ["session", "lease"]),
+        tool("sim_biometrics", "Simulate a Face ID or Touch ID match/mismatch via `xcrun devicectl device simulate biometrics --success|--failure`. Requires biometric enrollment on the simulator.", [
+            "session": str("Session id or simulator UDID."),
             "lease": leaseInput,
-            "kind": str("Optional: faceID or touchID. The device decides which sensor it has."),
-            "match": ["type": "boolean", "description": "Whether the biometric attempt matches."],
+            "kind": str("Optional sensor hint: faceID or touchID (hardware capability determines sensor used)."),
+            "match": ["type": "boolean", "description": "True for biometric match (--success), false for mismatch (--failure)."],
         ], ["session", "lease", "match"]),
-        tool("sim_memory_warning", "xcrun devicectl device process sendMemoryWarning --device <udid> --pid <pid> --json-output -.", [
-            "session": str("Session id or UDID."),
+        tool("sim_memory_warning", "Send a simulated low-memory notification to a process via `xcrun devicectl device process sendMemoryWarning --device <udid> --pid <pid>`.", [
+            "session": str("Session id or simulator UDID."),
             "lease": leaseInput,
-            "pid": ["type": "integer", "description": "Process id of the app. pool_status lists only the largest processes."],
+            "pid": ["type": "integer", "description": "Target process PID inside the simulator (pool_status lists top processes by footprint)."],
         ], ["session", "lease", "pid"]),
     ]
 }

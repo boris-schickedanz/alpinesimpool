@@ -1,94 +1,106 @@
-# AlpineSimPool: instructions for coding agents
+# AlpineSimPool: Agent Operational Reference
 
-AlpineSimPool keeps slim iOS simulators running on this Mac and lends them to agents. Borrow one, use it, give it back. Do not create, boot, shut down, erase or delete simulators with `xcrun simctl` yourself: the pool does that, and others use it too.
+`alpinesimpool` manages a local warm pool of daemon-slimmed iOS simulators on this Mac. Check out a leased simulator, target its UDID for app installation and test execution, and release the lease when finished.
 
-There are two ways in, to the same pool. Use the MCP tools (`pool_...`, `sim_...`) when you have them, else the command `alpinesimpool`.
+Never run `xcrun simctl create`, `clone`, `boot`, `shutdown`, `erase`, or `delete` directly, and never launch `Simulator.app` (Xcode 27 manages simulator displays via Device Hub). Out-of-band lifecycle mutations desynchronize pool state and disrupt concurrent agents sharing this host.
 
-## MCP tools
+Prefer the MCP tools when registered in your environment; otherwise use the `alpinesimpool` CLI. Both interfaces talk to the same local daemon.
 
-1. `pool_checkout` with `owner`, a name that is yours alone, such as the project and task. It returns when the simulator is usable. Keep `id` (the session), `udid` and `lease` from the answer: every other tool for a simulator takes the session and the lease, and refuses once the lease has ended.
-2. `sim_install_app` with the path of a `.app` built for the simulator, then `sim_launch_app` with its bundle id.
-3. `sim_screenshot` to see the screen; `sim_open_url` for links. There is also orientation, biometrics, display info and memory warnings. There is no tool to tap, swipe or type.
-4. `pool_release` with `session` and `lease` when you are done, also after a failure.
+## MCP workflow
 
-`pool_help` returns this text, and what this pool offers right now.
+1. Call `pool_checkout` with a unique task-scoped `owner` string (for example `<repo>-<task>` or your subagent ID). The call blocks until `simctl bootstatus` reports the device ready. Record `id` (the session ID), `udid`, and `lease` from the response: every session-scoped tool validates `(session, lease)` and rejects stale tokens once a lease expires or is released.
+2. Install simulator `.app` bundles via `sim_install_app` (`appPath`) and launch them via `sim_launch_app` (`bundleID`), or pass `udid` directly to `xcodebuild`.
+3. Inspect and drive runtime state with `sim_screenshot`, `sim_open_url`, `sim_set_orientation`, `sim_display_info`, `sim_biometrics`, and `sim_memory_warning`. MCP does not synthesize touch or keyboard input (tap, swipe, type); drive UI interactions via XCUITest.
+4. Always call `pool_release` with `session` and `lease` upon completion, including on build or test failure.
 
-## Several pools
+Call `pool_help` at any time (even when the pool is stopped) to query live capacity, configured slots, lease timeout settings, or specific sections of this reference.
 
-This Mac can run more than one pool, each with simulators, slots, limits and leases of its own. `pool_list` (`alpinesimpool pools`) shows them, on or off. Usually you need none of this: without a name you use the pool you are connected to.
+## CLI and xcodebuild
 
-- To use another one, pass its name as `pool` to `pool_checkout`, and the same name to every later tool for that simulator, also to `pool_release`. On the command line it is `--pool <name>`.
-- `pool_start` (`alpinesimpool start <name>`) switches one on. Pools that run already are not disturbed, and all share one port. `create` (`--new`) makes a new one with one iPhone.
-- `pool_stop` (`alpinesimpool stop <name>`) switches one off: its simulators shut down and all leases on them end. The other pools go on.
-
-Start, stop or make a pool only when the user asks for it.
-
-## Command line
+Always release leases in an `EXIT` trap so failed commands or interrupted scripts do not leak busy slots:
 
 ```bash
-alpinesimpool pool checkout --owner my-task   # JSON with id, udid and lease
-xcrun simctl install <udid> path/to/My.app
-xcrun simctl launch <udid> com.example.my
-xcrun simctl io <udid> screenshot screen.png
-alpinesimpool pool release --session <id> --lease <lease>
+checkout=$(alpinesimpool pool checkout --owner my-task)
+# Extract id, udid, and lease from the JSON response, then register cleanup:
+trap 'alpinesimpool pool release --session "$id" --lease "$lease"' EXIT
+
+xcodebuild test \
+  -scheme MyApp \
+  -destination "platform=iOS Simulator,id=$udid" \
+  -parallel-testing-enabled NO
 ```
 
-Build and test on that simulator with `-destination "platform=iOS Simulator,id=<udid>"`. Add `-parallel-testing-enabled NO`, or Xcode may test on clones of its own instead.
-
-Commands use the pool of a `pool.json` in the current folder, else the one started with the app or `alpinesimpool start`. For another one, add `--pool <name>` to every command, or `--daemon <url>` with its address. In scripts, release in a `trap`, so a failed run gives its simulator back as well.
+- **Required `xcodebuild` flag:** Always pass `-parallel-testing-enabled NO`. Without it, `xcodebuild` ignores your leased device and spawns unmanaged stock simulator clones (~2.5 GB RAM each).
+- **Direct `simctl` usage:** While holding a valid lease, non-lifecycle commands against `<udid>` (`xcrun simctl install`, `launch`, `terminate`, `openurl`, `io <udid> screenshot`, `get_app_container`, `spawn <udid> log`) are safe.
+- **Target resolution:** Without flags, CLI commands use `./pool.json` in the current working directory if present, falling back to the default user pool (`~/Library/Application Support/alpinesimpool/config/pool.json`). Pass `--pool <name>` to target a named background pool, or `--daemon <url>` (`ALPINESIMPOOL_URL`) for a standalone `serve` instance.
 
 ## Slots
 
-A slot is a kind of simulator the pool offers: a device, an iOS version and a set of services. `pool_status` (`alpinesimpool pool status`) lists them under `slots`. Pass one as `slot` (`--slot`); without it you get the first one, or the simulator you already hold. The user adds and changes slots in the app.
+A slot defines a device type, iOS runtime, warm count, and daemon slimming profile. Call `pool_status` (`alpinesimpool pool status`) to inspect available slot definitions under `slots`.
+
+Pass `slot` (`--slot <id>`) to `pool_checkout` when your task requires a specific device class (such as iPad or Pro Max) or slimming profile. Omitting `slot` returns your existing lease if `owner` already holds one, or allocates from the pool's first slot.
 
 ## Leases
 
-- One owner holds one simulator. For two at once, use two owner names.
-- Checking out again with the same owner returns the same lease, also when you have lost it: the status does not show leases. To change the slot, release first.
-- If `pool_status` has `leaseMinutes`, a lease without a pool command for that long ends by itself. The pool does not see `xcrun` or Xcode. During long work with those, check out again with the same owner from time to time.
-- When a lease has ended, stop using that simulator and check out a new one. Somebody else may have it.
+- **One simulator per owner:** Each `owner` string can hold at most one lease per pool. To run parallel test shards or multi-device checks concurrently, check out each device under a distinct `owner` (such as `my-task-shard-0`, `my-task-shard-1`).
+- **Idempotency and token recovery:** `pool_status` redacts lease tokens so agents cannot interfere with peers. Re-calling `pool_checkout` with the same `owner` returns your active `id`, `udid`, and `lease` token. To switch to a different `slot` under the same `owner`, call `pool_release` first.
+- **Idle timeout (`leaseMinutes`):** If `leaseMinutes` is present in `pool_status`, the daemon automatically expires leases that receive no pool API calls within that window. Direct `xcodebuild` and `xcrun simctl` commands bypass the daemon and do not reset the idle timer. During long builds or test suites, re-call `pool_checkout` with the same `owner` periodically as a heartbeat.
+- **Expiry handling:** Once a lease ends, stop using its `udid` immediately (another agent may already hold it) and issue a fresh `pool_checkout`.
 
 ## Clean state
 
-A released simulator keeps its apps and data, so the one you get may have been used before. If that matters, reset it: `sim_reset`, or `alpinesimpool pool reset --session <id> --lease <lease>`. That erases all apps, data and settings and takes about as long as a first boot. Your lease stays. Without the lease it only works on a simulator that nobody is using.
+`pool_release` leaves the simulator booted with installed apps, user defaults, and keychain state intact so the next checkout is instant.
 
-## Slim simulators
+When test isolation requires a factory-clean simulator, call `sim_reset` (`alpinesimpool pool reset --session <id> --lease <lease>`). This executes `simctl erase`, re-applies `disabled.plist`, and reboots the device while preserving your active lease (latency matches a cold boot). Without `--lease`, `pool reset` only operates on unleased simulators.
 
-Most background services of iOS are switched off to save memory, such as Siri, Spotlight, iCloud or Maps, depending on the slot. If something in an app does not work, this can be the reason. `alpinesimpool pool services --session <id>` shows what runs, what waits until it is needed, and what is off. `sim_list_profiles` (`alpinesimpool slim list`) explains the categories. Ask the user to allow a category in the slot, or change it for your lease only with `alpinesimpool slim on --session <id> --lease <lease> --except <category>`. That replaces the `except` and `keep` lists of the simulator (see `pool_status`), so name everything that must stay allowed, separated by commas. It restarts the simulator and is undone by the release.
+## Slimmed daemons
 
-Widgets work when the slot allows them. `sim_install_widget` installs and starts the app that contains one, but cannot put it on the Home Screen.
+To reduce per-simulator memory from ~2.5 GB to ~600-760 MB, slots disable up to 173 background iOS system daemons via `launchd_sim`'s `disabled.plist` (`mode: "on"`, or `mode: "auto"` which equals `"on"` with `widgets` kept).
 
-## Leave the pool alone
+- **Recognizing stripped-service failures:** XPC connection invalidation, timeouts, or missing system behavior in subsystems such as HealthKit (`health`), CloudKit/iCloud (`icloud`), Siri/App Intents (`siri`), Spotlight (`search`), Push/APS (`push`), Location/Maps (`maps`), Photos (`photos`), Passkeys/Auth (`auth`), StoreKit (`commerce`), Audio/Media (`media`), Contacts (`contacts`), or WidgetKit/Live Activities (`widgets`).
+- **Inspecting daemon state:** Run `alpinesimpool pool services --session <id>` to query `launchd_sim` for live job states (`running`, `waiting` on-demand, `off`, `absent`). Call `sim_list_profiles` (`alpinesimpool slim list`) for category IDs, daemon labels, and functional tradeoffs.
+- **Per-lease profile override:** Temporarily enable categories for your lease with `alpinesimpool slim on --session <id> --lease <lease> --except <cat1,cat2>`. Note that `--except` and `--keep` replace (rather than append to) the session's active lists shown in `pool_status`, so pass the full comma-separated set of categories that must stay enabled. Changing a profile reboots the simulator; `pool_release` automatically restores the slot's default profile.
+- **Widgets:** `sim_install_widget` verifies that the session's profile keeps WidgetKit daemons (`com.apple.chronod`) enabled before installing and launching the host app, though CoreSimulator cannot place widgets onto SpringBoard's Home Screen automatically.
 
-These act on every simulator, also those other agents are using. Run them only when the user asks for exactly that:
+## Multi-pool routing
 
-- `pool_shutdown`, `alpinesimpool pool shutdown`: shuts all down and ends all leases.
-- `pool_down`, `alpinesimpool pool down`: deletes all, with their apps and data.
-- `pool_prune`, `alpinesimpool prune`: deletes those that are stopped and free.
-- `pool_stop`, `alpinesimpool stop`: shuts all down and switches the pool off.
+This Mac can host multiple isolated pools inside one background daemon process, each with independent slots, capacity limits, and leases. Call `pool_list` (`alpinesimpool pools`) to inspect registered pools and their on/off states.
 
-`pool_up` is harmless: it starts what should be running. You do not need it before a checkout.
+- Omit `pool` (`--pool`) to use the server's default connected pool.
+- To use another pool, pass `pool: "<name>"` (`--pool <name>`) to `pool_checkout` and to every subsequent call for that session, including `pool_release`.
+- `pool_start` (`alpinesimpool start <name>`) activates a stopped pool (or creates a single-iPhone pool with `create: true` / `--new`) without disturbing running pools.
+- `pool_stop` (`alpinesimpool stop <name>`) shuts down that pool's simulators and terminates all leases in it while other pools continue running.
+
+Never create, start, or stop pools unless the user explicitly asks.
+
+## Fleet-wide operations
+
+These commands affect every simulator in the target pool, including active leases held by other concurrent agents. Invoke them only on explicit user instruction:
+
+- `pool_shutdown` (`alpinesimpool pool shutdown`): Shuts down all simulators (or one slot via `--slot`) and terminates their leases; retains installed apps and data on disk.
+- `pool_down` (`alpinesimpool pool down`): Deletes all cloned simulators and their data (retains unbooted base templates).
+- `pool_prune` (`alpinesimpool prune`): Deletes stopped, unleased simulators to free disk space.
+- `pool_stop` (`alpinesimpool stop`): Shuts down all simulators in the pool and turns the pool off.
+
+`pool_up` (`alpinesimpool pool up`) is non-destructive and idempotent (boots warm slots up to configured counts), though unnecessary before `pool_checkout`. Never release or reset a simulator leased by another owner.
 
 ## Problems
 
-- "the pool is not running" or "the pool ... is off": ask the user whether to start it. If so, call `pool_start` or run `alpinesimpool start <name>`; the user can also press Start Pool in the AlpineSimPool app.
-- "session not found": it may belong to another pool. Pass the `pool` you named at the checkout.
-- "pool is exhausted": as many simulators run as are allowed, and none of your slot is free. `pool_status` shows them. If one of another slot is ready and fits, check out that slot. Otherwise try again later, or ask the user to raise "Simulators at once" in Setup or to shut down a slot nobody uses. Never release or reset one that is not yours.
-- "unknown slot": take one from `pool_status`.
-- "owner ... already holds a lease": you have a simulator of another slot. Release it first.
-- "simulator is not booted": check out again with the same owner; that starts it.
-- "lease ... has already ended", "changed meanwhile" or "is in use by": it is not yours, or no longer. Check out again.
-- "the pool is shutting simulators down": the user is stopping it. Wait, or ask.
-- "this pool only answers the user who started it": it was started by another user of this Mac, or with another `ALPINESIMPOOL_STATE_DIR`.
-- Simulators do not start at all: `alpinesimpool doctor` checks Xcode, its license and the iOS simulator.
+- `"the pool is not running"` or `"the pool ... is off"`: Ask the user whether to start it. If confirmed, call `pool_start` or run `alpinesimpool start [name]` (or click **Start Pool** in the app).
+- `"session not found"`: The session likely belongs to a different named pool; pass the same `pool` (`--pool`) used at checkout.
+- `"pool is exhausted"`: Active simulators have reached `maxSessions` and no idle device matches the requested slot. Check `pool_status`: if another compatible slot has a `ready` device, check out that slot; otherwise retry later or ask the user to raise **Max concurrent simulators** in Setup or shut down unused slots. Never release or reset another owner's lease.
+- `"unknown slot"`: Query `pool_status` and pass a valid `slots[].id`.
+- `"owner ... already holds a lease"`: Your `owner` holds a lease on another slot. Release it first, or use a second `owner` name if you need both devices simultaneously.
+- `"simulator is not booted"`: Re-run `pool_checkout` with the same `owner` to boot and repair the session.
+- `"lease ... has already ended"`, `"changed meanwhile"`, or `"is in use by"`: Your lease expired or was revoked. Stop using that UDID immediately and run `pool_checkout` for a new lease.
+- `"the pool is shutting simulators down"`: A pool shutdown is in progress; wait or ask the user.
+- `"this pool only answers the user who started it"`: Lockfile authentication failed because the daemon was started by another macOS user or with a different `ALPINESIMPOOL_STATE_DIR`.
+- Simulator boot or `simctl` failures: Run `alpinesimpool doctor` to check Xcode selection, license acceptance, and installed iOS runtimes.
 
 ## For the user
 
-- App: Start Pool and Stop Pool switch the pool in the window on and off. All pools are under Pools on the left: click one to see it, or New for another one.
-- Setup in the app has the limits, the agents and the terminal command.
-- Release in the app takes a simulator back from an agent, Reset erases it.
-- The version is at the top of the app, next to its name. If the pool runs another one, that is there too. Help shows this guide.
-- Terminal: `alpinesimpool pools`, `start`, `stop`, `connect claude`, `connect cursor`. `alpinesimpool help` lists everything.
-- Pools run in the background without the app and start again at login, until they are stopped. They share one process and one port.
-- The configuration of the first one is `~/Library/Application Support/alpinesimpool/config/pool.json`, those of new ones are in the folder `pools` next to it. The log is `~/Library/Logs/alpinesimpool.log`.
-- After connecting an agent, restart it. Disconnect is in Setup, or `alpinesimpool disconnect claude`.
+- **macOS app:** Use **Start Pool** and **Stop Pool** to toggle the selected pool. Switch between pools or click **New** under **Pools** in the left sidebar.
+- **Setup:** Configure max concurrent simulators, idle lease expiry, Claude Code / Cursor MCP registration, and `~/.local/bin/alpinesimpool` CLI installation. Restart coding agents after connecting or disconnecting MCP.
+- **Lease controls:** Select any simulator to inspect its screen, RAM footprint, top processes, and launchd service states. **Release** revokes an agent's lease; **Reset** erases all apps and data on the device.
+- **Terminal:** Run `alpinesimpool ui` for the interactive terminal dashboard, or `alpinesimpool pools`, `start`, `stop`, `connect claude`, `connect cursor`, and `help`.
+- **Background service & files:** Pools run via `launchd` without needing the app open and resume at login until stopped. Default pool config lives at `~/Library/Application Support/alpinesimpool/config/pool.json` (additional pools in `pools/` beside it); daemon logs write to `~/Library/Logs/alpinesimpool.log`.
